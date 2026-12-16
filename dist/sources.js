@@ -1,0 +1,110 @@
+/**
+ * Liest die Budget-Töpfe aus den Agenten-CLIs, mit kurzem Cache, und führt stops.jsonl. Reine Logik: quota.ts, stops.ts.
+ *
+ * `claude -p /usage` und `agy -p /quota` sind lokale Befehle ohne Modellaufruf.
+ * Ergebnisse werden in ~/.cache/agent-quota/quota.json gehalten.
+ */
+import { execFile } from "node:child_process";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { promisify } from "node:util";
+import { parseAgyQuota, parseClaudeUsage, parseCodexLog, POOL_IDS } from "./quota.js";
+const SOURCE_OF = { claude: "claude", "claude-fable": "claude", gemini: "agy", "agy-claude": "agy", codex: "codex" };
+const CACHE_FILE = join(process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"), "agent-quota", "quota.json");
+const exec = promisify(execFile);
+/** Ruft eine Agenten-CLI auf, ohne Orca-Umgebung, damit Orca keine Schein-Session anzeigt. */
+async function runCli(cmd, args) {
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("ORCA_")));
+    const { stdout } = await exec(cmd, args, { cwd: tmpdir(), env, timeout: 90_000, maxBuffer: 1 << 20 });
+    return stdout;
+}
+async function fetchSource(source) {
+    const now = new Date();
+    try {
+        if (source === "claude")
+            return parseClaudeUsage(await runCli("claude", ["-p", "/usage"]), now);
+        if (source === "agy")
+            return parseAgyQuota(await runCli("agy", ["-p", "/quota"]), now);
+        return [readCodex()];
+    }
+    catch (err) {
+        const error = err instanceof Error ? err.message.split("\n")[0] : String(err);
+        const ids = POOL_IDS.filter((id) => SOURCE_OF[id] === source);
+        return ids.map((id) => ({ id, asOf: now.toISOString(), error }));
+    }
+}
+/** Neueste Codex-Session mit `rate_limits`; Codex schreibt sie nur während einer Session. */
+function readCodex() {
+    const root = join(process.env.CODEX_HOME ?? join(homedir(), ".codex"), "sessions");
+    const files = [];
+    const walk = (dir, depth) => {
+        for (const name of readdirSync(dir).sort().reverse()) {
+            if (files.length >= 20)
+                return;
+            const path = join(dir, name);
+            if (depth < 3)
+                walk(path, depth + 1);
+            else if (name.endsWith(".jsonl"))
+                files.push(path);
+        }
+    };
+    walk(root, 0);
+    files.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
+    for (const file of files) {
+        const pool = parseCodexLog(readFileSync(file, "utf8"), statSync(file).mtime);
+        if (pool)
+            return pool;
+    }
+    throw new Error("keine Codex-Session mit rate_limits gefunden");
+}
+function readCache() {
+    try {
+        return JSON.parse(readFileSync(CACHE_FILE, "utf8"));
+    }
+    catch {
+        return {};
+    }
+}
+function writeCache(cache) {
+    try {
+        mkdirSync(dirname(CACHE_FILE), { recursive: true });
+        writeFileSync(CACHE_FILE, JSON.stringify(cache, null, 2));
+    }
+    catch {
+        // Cache ist Komfort, kein Fehler wert.
+    }
+}
+/** Töpfe in der Reihenfolge von `ids`; fragt nur die nötigen CLIs ab und nur, wenn der Cache älter als `maxAgeMin` ist. */
+export async function loadPools(ids, maxAgeMin = 5) {
+    const cache = readCache();
+    const sources = [...new Set(ids.map((id) => SOURCE_OF[id]))];
+    const fresh = (s) => {
+        const entry = cache[s];
+        return entry && Date.now() - Date.parse(entry.fetchedAt) < maxAgeMin * 60_000 && entry.pools.every((p) => !p.error);
+    };
+    await Promise.all(sources.filter((s) => !fresh(s)).map(async (s) => {
+        cache[s] = { fetchedAt: new Date().toISOString(), pools: await fetchSource(s) };
+    }));
+    writeCache(cache);
+    return pickPools(ids, sources.flatMap((s) => cache[s]?.pools ?? []));
+}
+/** Genau ein Topf je ID; fehlt einer in der Ausgabe seiner CLI, gilt er als unbekannt statt zu verschwinden. */
+export function pickPools(ids, all) {
+    return ids.map((id) => all.find((p) => p.id === id) ?? { id, asOf: new Date().toISOString(), error: `Topf ${id} fehlt in der Ausgabe der CLI` });
+}
+// ---------------------------------------------------------------------------
+// Kontingent-Abbrüche von Workern (Logik: stops.ts).
+export const STOPS_FILE = join(process.env.XDG_STATE_HOME ?? join(homedir(), ".local", "state"), "agent-quota", "stops.jsonl");
+export function readStops() {
+    try {
+        return readFileSync(STOPS_FILE, "utf8");
+    }
+    catch {
+        return "";
+    }
+}
+export function appendStop(entry) {
+    mkdirSync(dirname(STOPS_FILE), { recursive: true });
+    appendFileSync(STOPS_FILE, JSON.stringify(entry) + "\n");
+}

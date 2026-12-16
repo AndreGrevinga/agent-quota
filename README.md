@@ -36,12 +36,25 @@ Die Schwellen stehen in `LIMITS` in `quota.ts`.
 - Codex: die `rate_limits` der letzten Session unter `~/.codex/sessions`. Der Stand ist so alt wie diese Session; die Tabelle nennt ihn.
 - Abbrüche: `~/.local/state/agent-quota/stops.jsonl`.
 
+## In einem anderen Projekt nutzen
+
+```json
+"devDependencies": { "agent-quota": "github:AndreGrevinga/agent-quota#<commit>" }
+```
+
+```ts
+import { assess, loadPools, POOL_IDS } from "agent-quota";
+```
+
+Node führt kein TypeScript aus `node_modules` aus. Deshalb liegt die übersetzte Fassung in `dist/` im Repo, und der Import geht dorthin. Der Befehl `agent-quota` läuft weiter direkt aus `cli.ts`.
+
 ## Entwickeln
 
 ```bash
 pnpm install --frozen-lockfile
 pnpm typecheck
 pnpm test
+pnpm build        # nach jeder Änderung am Quelltext: dist/ neu schreiben und mit committen
 ```
 
 - `quota.ts`: reine Logik (Ausgaben der CLIs lesen, Zustand bestimmen, Tabelle), `stops.ts`: Abbrüche. Beide mit Tests.
