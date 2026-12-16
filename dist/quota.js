@@ -217,7 +217,10 @@ export function parseAgyQuota(text, asOf) {
 // Claude Code: `claude -p "/usage"` liefert Text, z. B.
 //   Current session: 32% used · resets Nov 24, 5:20pm (UTC)
 //   Current week (all models): 66% used · resets Nov 25, 8pm (UTC)
-const USAGE_LINE = /^\s*Current (session|week \(([^)]+)\)):\s*(\d+(?:\.\d+)?)%\s*used(?:\s*·\s*resets\s+(.+?))?\s*$/i;
+// Seit 12/2026 steht zwischen Verbrauch und Reset der Stand im Fenster:
+//   Current session: 38% used · 4h 19m of 5h · resets Dec 16, 11pm (UTC)
+//   Current week (all models): 5% used · day 1 of 7 · resets Dec 23, 8pm (UTC)
+const USAGE_LINE = /^\s*Current (session|week \(([^)]+)\)):\s*(\d+(?:\.\d+)?)%\s*used(?:\s*·(?!\s*resets\b)[^·]*)*(?:\s*·\s*resets\s+(.+?))?\s*$/i;
 /**
  * Zwei Töpfe aus einer Ausgabe: `claude` (Woche „all models“) und `claude-fable` (Woche „Fable“).
  * Fable zählt auch auf das 5-h-Fenster und die Woche „all models“ des Abos.

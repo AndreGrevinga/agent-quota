@@ -93,6 +93,21 @@ What's contributing to your usage?`;
   it("wirft ohne Wochenzeile", () => {
     expect(() => parseClaudeUsage("Invalid API key", NOW)).toThrow(/nicht erkannt/);
   });
+
+  it("liest die Ausgabe mit Stand im Fenster zwischen Verbrauch und Reset (Rohausgabe vom 2026-12-16)", () => {
+    const now = new Date("2026-12-16T22:20:00Z");
+    const text = `You are currently using your subscription to power your Claude Code usage
+
+Current session: 38% used · 4h 19m of 5h · resets Dec 16, 11pm (UTC)
+Current week (all models): 5% used · day 1 of 7 · resets Dec 23, 8pm (UTC)
+Current week (Fable): 4% used · resets Dec 23, 8pm (UTC)
+
+What's contributing to your usage?`;
+    const [pool, fable] = parseClaudeUsage(text, now);
+    expect(pool.session).toEqual({ usedPct: 38, resetsAt: "2026-12-16T23:00:00.000Z", lengthMin: SESSION_MIN });
+    expect(pool.long).toEqual({ usedPct: 5, resetsAt: "2026-12-23T20:00:00.000Z", lengthMin: WEEK_MIN });
+    expect(fable.long?.usedPct).toBe(4);
+  });
 });
 
 describe("assess mit sharedLong", () => {
