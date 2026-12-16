@@ -9,7 +9,7 @@
     "node": ">=24"
   },
   "bin": {
-    "agent-quota": "cli.ts"
+    "agent-quota": "dist/cli.js"
   },
   "scripts": {
     "quota": "node cli.ts",
