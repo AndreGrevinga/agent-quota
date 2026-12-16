@@ -1,0 +1,24 @@
+{
+  "name": "agent-quota",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Budget-Ampel für die Agenten-CLIs claude, agy und codex",
+  "packageManager": "pnpm@10.34.10",
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "agent-quota": "cli.ts"
+  },
+  "scripts": {
+    "quota": "node cli.ts",
+    "test": "vitest run",
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.1"
+  }
+}

@@ -1,0 +1,49 @@
+# agent-quota
+
+Budget-Ampel für die Agenten-CLIs auf dieser Maschine: Claude Code (Abo, dazu Fable), Antigravity (`agy`, Gemini und Claude über Google) und Codex. Sie zeigt je Topf, wie viel verbraucht ist und ob er zusätzliche Arbeit bekommen soll. Koordinatoren in Crux und Elenko lesen sie, bevor sie Tickets und Reviews verteilen.
+
+Die Ampel stammt aus Elenko (`tools/agents`). Sie hat zur Laufzeit keine Abhängigkeiten: Node ≥ 24 führt die `.ts`-Dateien direkt aus.
+
+## Einrichten
+
+```bash
+ln -sfn "$PWD/cli.ts" ~/.local/bin/agent-quota
+```
+
+## Benutzen
+
+```bash
+agent-quota                                   # alle Töpfe mit Zustand
+agent-quota --json                            # maschinenlesbar
+agent-quota --check gemini                    # Exit 0, wenn der Topf „normal“ oder „ziehen“ ist
+agent-quota --check claude --allow ziehen     # Exit 0 nur, wenn der Rest bald verfällt
+agent-quota --stop gemini --text "<letzte Ausgabe des Workers>"   # Abbruch wegen Kontingent festhalten
+```
+
+Tempo = verbraucht % − vergangene Zeit des langen Fensters %. Die Zustände:
+
+- **ziehen**: deutlich hinter dem Plan und der Rest verfällt bald. Diesem Topf zusätzliche Arbeit geben.
+- **normal**: im Plan.
+- **bremsen**: mehr als 10 Punkte vor dem Plan. Nur noch das Nötige.
+- **gesperrt**: 5-h-Fenster zu 85 % voll, Limit aufgebraucht, oder ein Worker brach wegen Kontingent ab (`--stop`, gilt bis zum Reset). Nichts Neues dorthin.
+- **unbekannt**: nicht auslesbar (CLI fehlt, nicht angemeldet).
+
+Die Schwellen stehen in `LIMITS` in `quota.ts`.
+
+## Woher die Zahlen kommen
+
+- Claude: `claude -p /usage`, Antigravity: `agy -p /quota`. Beides sind lokale Befehle ohne Modellaufruf, dauern aber einige Sekunden. Das Ergebnis liegt fünf Minuten in `~/.cache/agent-quota/quota.json` (`--fresh` liest neu).
+- Codex: die `rate_limits` der letzten Session unter `~/.codex/sessions`. Der Stand ist so alt wie diese Session; die Tabelle nennt ihn.
+- Abbrüche: `~/.local/state/agent-quota/stops.jsonl`.
+
+## Entwickeln
+
+```bash
+pnpm install --frozen-lockfile
+pnpm typecheck
+pnpm test
+```
+
+- `quota.ts`: reine Logik (Ausgaben der CLIs lesen, Zustand bestimmen, Tabelle), `stops.ts`: Abbrüche. Beide mit Tests.
+- `sources.ts`: ruft die CLIs auf, Cache und Dateien. `cli.ts`: Befehlszeile.
+- TypeScript nur mit löschbarer Syntax (keine `enum`s, keine Parameter-Properties). Kommentare und Texte auf Deutsch, Bezeichner auf Englisch.
