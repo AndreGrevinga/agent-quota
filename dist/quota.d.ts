@@ -7,7 +7,7 @@
  *   claude-fable  dasselbe Abo, eigenes Wochenlimit für Fable (nur auf Ansage: Label „Fable“ oder --pool)
  *   gemini      Antigravity, Gemini-Modelle (`agy -p /quota`)
  *   agy-claude  Antigravity, „Claude and GPT models“: Claude über Googles Kontingent (`agy -p /quota`)
- *   codex       Codex CLI (letzte `rate_limits` aus ~/.codex/sessions)
+ *   codex       Codex CLI (app-server, ersatzweise letzte Session)
  *
  * Tempo = verbraucht % − vergangene Zeit des langen Fensters %. Positiv heißt: schneller als der Plan.
  */
@@ -35,6 +35,7 @@ export type Pool = {
     sharedLong?: Window;
     /** Zeitpunkt der Messung. */
     asOf: string;
+    blockedReason?: string;
     error?: string;
     note?: string;
 };
@@ -111,5 +112,24 @@ export declare function parseClaudeUsage(text: string, now: Date): [Pool, Pool];
 export declare function parseClaudeReset(text: string, now: Date): Date;
 /** Letzte `rate_limits` aus einem Codex-Session-Log, oder undefined, wenn keine drinsteht. */
 export declare function parseCodexLog(jsonl: string, asOf: Date): Pool | undefined;
+type LiveWindow = {
+    usedPercent: number;
+    windowDurationMins: number | null;
+    resetsAt: number | null;
+};
+type LiveLimits = {
+    limitId?: string | null;
+    primary?: LiveWindow | null;
+    secondary?: LiveWindow | null;
+    planType?: string | null;
+    rateLimitReachedType?: string | null;
+    spendControlReached?: boolean | null;
+};
+export declare function parseCodexRateLimits(result: {
+    rateLimits?: LiveLimits;
+    rateLimitsByLimitId?: Record<string, LiveLimits> | null;
+    ordinaryUsageAllowed?: boolean | null;
+}, asOf: Date): Pool | undefined;
 export declare function formatTime(iso: string): string;
 export declare function formatTable(pools: Pool[], now: Date, stops?: QuotaStop[]): string;
+export {};

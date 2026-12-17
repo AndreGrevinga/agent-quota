@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assess, assessForTicket, effectiveWindow, formatTable, paceOf, parseAgyQuota, parseClaudeReset, parseClaudeUsage, parseCodexLog, parseQuotaStop, SESSION_MIN, WEEK_MIN, withStops, type Pool } from "./quota.ts";
+import { assess, assessForTicket, effectiveWindow, formatTable, paceOf, parseAgyQuota, parseClaudeReset, parseClaudeUsage, parseCodexLog, parseCodexRateLimits, parseQuotaStop, SESSION_MIN, WEEK_MIN, withStops, type Pool } from "./quota.ts";
 
 const NOW = new Date("2026-11-24T14:00:00Z");
 const iso = (s: string) => new Date(s).toISOString();
@@ -376,5 +376,36 @@ describe("Kontingent-Abbruch sperrt den Topf bis zum Reset (ELE-245)", () => {
   it("die Ampel zeigt den Topf als gesperrt", () => {
     expect(withStops(assess(free, NOW), "agy-claude", stops, NOW).state).toBe("gesperrt");
     expect(formatTable([free], NOW, stops)).toContain("GESPERRT: Worker brach ab");
+  });
+});
+
+describe("parseCodexRateLimits", () => {
+  const primary = { usedPercent: 87, windowDurationMins: 300, resetsAt: NOW.getTime() / 1000 + 3600 };
+  const secondary = { usedPercent: 20, windowDurationMins: WEEK_MIN, resetsAt: primary.resetsAt + 86400 };
+
+  it("bevorzugt den Codex-Topf und berücksichtigt die 5-h-Sperre", () => {
+    const pool = parseCodexRateLimits({
+      rateLimits: { primary: secondary },
+      rateLimitsByLimitId: { codex: { primary, secondary, planType: "plus" } },
+    }, NOW)!;
+    expect(pool.note).toBe("Plan plus, Codex live");
+    expect(pool.long?.usedPct).toBe(20);
+    expect(pool.session?.resetsAt).toBe(iso("2026-11-24T15:00:00Z"));
+    expect(assess(pool, NOW).state).toBe("gesperrt");
+  });
+
+  it("liest auch ein einzelnes Monatsfenster", () => {
+    const pool = parseCodexRateLimits({ rateLimits: { primary: { ...primary, windowDurationMins: 43200 } } }, NOW);
+    expect(pool?.long?.lengthMin).toBe(43200);
+    expect(pool?.session).toBeUndefined();
+  });
+
+  it("respektiert eine explizite Sperre auch ohne Messwerte", () => {
+    expect(assess(parseCodexRateLimits({ ordinaryUsageAllowed: false }, NOW)!, NOW).state).toBe("gesperrt");
+  });
+
+  it("lässt bei fehlenden oder fremden Daten den Rückgriff auf Logs zu", () => {
+    expect(parseCodexRateLimits({ rateLimits: { primary: { ...primary, resetsAt: null } } }, NOW)).toBeUndefined();
+    expect(parseCodexRateLimits({ rateLimits: { limitId: "other", primary } }, NOW)).toBeUndefined();
   });
 });

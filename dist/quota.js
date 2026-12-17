@@ -7,7 +7,7 @@
  *   claude-fable  dasselbe Abo, eigenes Wochenlimit für Fable (nur auf Ansage: Label „Fable“ oder --pool)
  *   gemini      Antigravity, Gemini-Modelle (`agy -p /quota`)
  *   agy-claude  Antigravity, „Claude and GPT models“: Claude über Googles Kontingent (`agy -p /quota`)
- *   codex       Codex CLI (letzte `rate_limits` aus ~/.codex/sessions)
+ *   codex       Codex CLI (app-server, ersatzweise letzte Session)
  *
  * Tempo = verbraucht % − vergangene Zeit des langen Fensters %. Positiv heißt: schneller als der Plan.
  */
@@ -146,6 +146,8 @@ export function withStops(a, id, stops, now) {
 const SEVERITY = { ziehen: 0, normal: 1, bremsen: 2, gesperrt: 3, unbekannt: 4 };
 /** Zustand des Topfs; mit `sharedLong` gilt der strengere der beiden Zustände. */
 export function assess(pool, now) {
+    if (pool.blockedReason)
+        return { state: "gesperrt", reason: pool.blockedReason };
     if (pool.error)
         return { state: "unbekannt", reason: pool.error };
     if (!pool.long)
@@ -318,27 +320,58 @@ export function parseCodexLog(jsonl, asOf) {
         catch {
             continue;
         }
-        if (!limits)
+        if (!limits || (limits.limit_id && limits.limit_id !== "codex"))
             continue;
-        const windows = [limits.primary, limits.secondary]
-            .filter((w) => w?.used_percent !== undefined && !!w.window_minutes && !!w.resets_at)
-            .map((w) => ({ usedPct: w.used_percent, resetsAt: new Date(w.resets_at * 1000).toISOString(), lengthMin: w.window_minutes }))
-            .sort((a, b) => a.lengthMin - b.lengthMin);
-        const long = windows.at(-1);
-        if (!long)
-            continue;
-        const pool = { id: "codex", asOf: asOf.toISOString(), long };
-        if (windows.length > 1)
-            pool.session = windows[0];
-        const notes = [limits.plan_type && `Plan ${limits.plan_type}`, `Stand letzte Codex-Session ${formatTime(asOf.toISOString())}`];
-        if (limits.rate_limit_reached_type) {
-            notes.push(`Limit erreicht (${limits.rate_limit_reached_type})`);
-            long.usedPct = Math.max(long.usedPct, 100);
-        }
-        pool.note = notes.filter(Boolean).join(", ");
-        return pool;
+        const pool = codexPool(limits, asOf, "log");
+        if (pool)
+            return pool;
     }
     return undefined;
+}
+export function parseCodexRateLimits(result, asOf) {
+    const limits = result.rateLimitsByLimitId?.codex ?? result.rateLimits;
+    const convert = (w) => w ? {
+        used_percent: w.usedPercent, window_minutes: w.windowDurationMins ?? undefined, resets_at: w.resetsAt ?? undefined,
+    } : null;
+    const pool = limits && (!limits.limitId || limits.limitId === "codex") ? codexPool({
+        primary: convert(limits.primary), secondary: convert(limits.secondary), plan_type: limits.planType,
+        rate_limit_reached_type: limits.rateLimitReachedType,
+    }, asOf, "live") : undefined;
+    if (result.ordinaryUsageAllowed === false || limits?.spendControlReached) {
+        return { id: "codex", asOf: asOf.toISOString(), ...pool, blockedReason: "Codex meldet eine Kontingentsperre" };
+    }
+    return pool;
+}
+function codexPool(limits, asOf, source) {
+    const windows = [limits.primary, limits.secondary]
+        .flatMap((w) => {
+        if (!w || typeof w.used_percent !== "number" || !Number.isFinite(w.used_percent) || w.used_percent < 0 ||
+            typeof w.window_minutes !== "number" || !(w.window_minutes > 0) || typeof w.resets_at !== "number")
+            return [];
+        const reset = new Date(w.resets_at * 1000);
+        if (!Number.isFinite(reset.getTime()))
+            return [];
+        return [{ usedPct: w.used_percent, resetsAt: reset.toISOString(), lengthMin: w.window_minutes }];
+    })
+        .sort((a, b) => a.lengthMin - b.lengthMin);
+    const long = windows.at(-1);
+    if (!long && (source === "log" || !limits.rate_limit_reached_type))
+        return undefined;
+    const pool = { id: "codex", asOf: asOf.toISOString(), long };
+    if (windows.length > 1)
+        pool.session = windows[0];
+    const origin = source === "live" ? "Codex live" : `Stand letzte Codex-Session ${formatTime(pool.asOf)}`;
+    const notes = [limits.plan_type && `Plan ${limits.plan_type}`, origin];
+    if (limits.rate_limit_reached_type) {
+        const reason = `Limit erreicht (${limits.rate_limit_reached_type})`;
+        if (source === "log" && long)
+            long.usedPct = Math.max(long.usedPct, 100);
+        else
+            pool.blockedReason = reason;
+        notes.push(reason);
+    }
+    pool.note = notes.filter(Boolean).join(", ");
+    return pool;
 }
 function findKey(value, key) {
     if (!value || typeof value !== "object")

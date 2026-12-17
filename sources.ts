@@ -4,12 +4,13 @@
  * `claude -p /usage` und `agy -p /quota` sind lokale Befehle ohne Modellaufruf.
  * Ergebnisse werden in ~/.cache/agent-quota/quota.json gehalten.
  */
-import { execFile } from "node:child_process";
+import { createInterface } from "node:readline";
+import { execFile, spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { parseAgyQuota, parseClaudeUsage, parseCodexLog, POOL_IDS, type Pool, type PoolId } from "./quota.ts";
+import { parseAgyQuota, parseClaudeUsage, parseCodexLog, parseCodexRateLimits, POOL_IDS, type Pool, type PoolId } from "./quota.ts";
 
 type Source = "claude" | "agy" | "codex";
 const SOURCE_OF: Record<PoolId, Source> = { claude: "claude", "claude-fable": "claude", gemini: "agy", "agy-claude": "agy", codex: "codex" };
@@ -20,9 +21,12 @@ const CACHE_FILE = join(process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"),
 const exec = promisify(execFile);
 
 /** Ruft eine Agenten-CLI auf, ohne Orca-Umgebung, damit Orca keine Schein-Session anzeigt. */
+function cliEnv() {
+  return Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("ORCA_")));
+}
+
 async function runCli(cmd: string, args: string[]): Promise<string> {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("ORCA_")));
-  const { stdout } = await exec(cmd, args, { cwd: tmpdir(), env, timeout: 90_000, maxBuffer: 1 << 20 });
+  const { stdout } = await exec(cmd, args, { cwd: tmpdir(), env: cliEnv(), timeout: 90_000, maxBuffer: 1 << 20 });
   return stdout;
 }
 
@@ -31,12 +35,45 @@ async function fetchSource(source: Source): Promise<Pool[]> {
   try {
     if (source === "claude") return parseClaudeUsage(await runCli("claude", ["-p", "/usage"]), now);
     if (source === "agy") return parseAgyQuota(await runCli("agy", ["-p", "/quota"]), now);
-    return [readCodex()];
+    return [(await readCodexLive()) ?? readCodex()];
   } catch (err) {
     const error = err instanceof Error ? err.message.split("\n")[0]! : String(err);
     const ids = POOL_IDS.filter((id) => SOURCE_OF[id] === source);
     return ids.map((id) => ({ id, asOf: now.toISOString(), error }));
   }
+}
+
+/** Nur die Kontodaten per JSON-RPC abfragen, ohne Thread oder Modellaufruf. */
+async function readCodexLive(): Promise<Pool | undefined> {
+  const child = spawn("codex", ["app-server"], {
+    cwd: tmpdir(), env: cliEnv(), stdio: ["pipe", "pipe", "ignore"],
+  });
+  const timeout = setTimeout(() => child.kill("SIGKILL"), 10_000).unref();
+  child.once("close", () => clearTimeout(timeout));
+  const lines = createInterface({ input: child.stdout });
+  const send = (message: object) => child.stdin.write(JSON.stringify(message) + "\n");
+  child.on("error", () => lines.close());
+  child.stdin.on("error", () => lines.close());
+  try {
+    send({ id: 1, method: "initialize", params: { clientInfo: { name: "agent-quota", version: "0.1.0" } } });
+    for await (const line of lines) {
+      const response = JSON.parse(line);
+      if (response.id === 1) {
+        if (response.error) return undefined;
+        send({ method: "initialized" });
+        send({ id: 2, method: "account/rateLimits/read", params: {} });
+      } else if (response.id === 2) {
+        return response.result ? parseCodexRateLimits(response.result, new Date()) : undefined;
+      }
+    }
+  } catch {
+    // Ältere CLI oder ungültige Antwort: auf Session-Log zurückfallen.
+  } finally {
+    lines.close();
+    child.stdin.end();
+    child.kill();
+  }
+  return undefined;
 }
 
 /** Neueste Codex-Session mit `rate_limits`; Codex schreibt sie nur während einer Session. */

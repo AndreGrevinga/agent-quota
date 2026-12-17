@@ -14,6 +14,7 @@ ln -sfn "$PWD/cli.ts" ~/.local/bin/agent-quota
 
 ```bash
 agent-quota                                   # alle Töpfe mit Zustand
+agent-quota --check codex --fresh             # Codex ohne Cache prüfen
 agent-quota --json                            # maschinenlesbar
 agent-quota --check gemini                    # Exit 0, wenn der Topf „normal“ oder „ziehen“ ist
 agent-quota --check claude --allow ziehen     # Exit 0 nur, wenn der Rest bald verfällt
@@ -33,7 +34,7 @@ Die Schwellen stehen in `LIMITS` in `quota.ts`.
 ## Woher die Zahlen kommen
 
 - Claude: `claude -p /usage`, Antigravity: `agy -p /quota`. Beides sind lokale Befehle ohne Modellaufruf, dauern aber einige Sekunden. Das Ergebnis liegt fünf Minuten in `~/.cache/agent-quota/quota.json` (`--fresh` liest neu).
-- Codex: die `rate_limits` der letzten Session unter `~/.codex/sessions`. Der Stand ist so alt wie diese Session; die Tabelle nennt ihn.
+- Codex: `codex app-server` liefert die aktuellen Kontingente über `account/rateLimits/read` ohne Modellaufruf. Auch hier gilt der Fünf-Minuten-Cache. Scheitert die Abfrage oder dauert sie länger als zehn Sekunden, liest die Ampel die letzten `rate_limits` aus `$CODEX_HOME/sessions` (Standard `~/.codex/sessions`). Die Tabelle kennzeichnet diesen möglicherweise veralteten Stand mit „Stand letzte Codex-Session“.
 - Abbrüche: `~/.local/state/agent-quota/stops.jsonl`.
 
 ## In einem anderen Projekt nutzen
